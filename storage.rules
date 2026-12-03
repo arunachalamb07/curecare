@@ -1,0 +1,38 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function role() {
+      return request.auth.token.role;
+    }
+
+    // Doctor profile photos: public read, hospital_admin upload
+    match /doctorPhotos/{fileName} {
+      allow read: if true;
+      allow write: if isSignedIn() && role() == 'hospital_admin';
+    }
+
+    // Private medical licenses: ONLY owning hospital_admin and super_admin
+    match /licenses/{hospitalId}/{doctorId}/{allPaths=**} {
+      allow read: if isSignedIn() && (
+        role() == 'super_admin'
+        || (role() == 'hospital_admin' && request.auth.token.hospitalId == hospitalId)
+      );
+      allow write: if isSignedIn()
+        && role() == 'hospital_admin'
+        && request.auth.token.hospitalId == hospitalId;
+    }
+
+    // Private patient medical records / prescriptions
+    match /records/{patientId}/{recordId}/{allPaths=**} {
+      allow read: if isSignedIn() && (
+        request.auth.uid == patientId
+        || role() == 'doctor'
+      );
+      allow write: if isSignedIn() && role() == 'doctor';
+    }
+  }
+}

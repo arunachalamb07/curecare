@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+functions/node_modules/
+web/node_modules/
+
+# Build outputs
+web/dist/
+dist/
+
+# Environment & local secrets
+.env
+.env.local
+.env.*.local
+web/.env
+web/.env.local
+
+# Firebase cache & logs
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+ui-debug.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db

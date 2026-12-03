@@ -1,0 +1,102 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function role() {
+      return request.auth.token.role;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && role() == 'super_admin';
+    }
+
+    function isHospitalAdmin(hospitalId) {
+      return isSignedIn() && role() == 'hospital_admin' && request.auth.token.hospitalId == hospitalId;
+    }
+
+    function isDoctor(doctorId) {
+      return isSignedIn() && role() == 'doctor' && request.auth.token.doctorId == doctorId;
+    }
+
+    // Hospitals: public directory info, writable only by owning hospital_admin or super_admin
+    match /hospitals/{hospitalId} {
+      allow read: if true;
+      allow write: if isHospitalAdmin(hospitalId) || isSuperAdmin();
+    }
+
+    // Public doctor profiles: NEVER store licenseNumber or license docs here.
+    // Verification status & isActive can only be changed via Cloud Functions / super_admin.
+    match /doctors/{doctorId} {
+      allow read: if true;
+      allow create: if isSignedIn()
+        && role() == 'hospital_admin'
+        && request.resource.data.hospitalId == request.auth.token.hospitalId
+        && request.resource.data.isActive == false
+        && request.resource.data.verificationStatus == 'pending';
+      allow update: if (
+        isHospitalAdmin(resource.data.hospitalId)
+        && request.resource.data.verificationStatus == resource.data.verificationStatus
+        && request.resource.data.isActive == resource.data.isActive
+      ) || isSuperAdmin();
+      allow delete: if false;
+    }
+
+    // Private license verification records: hidden from public and other hospitals
+    match /licenseVerifications/{doctorId} {
+      allow read: if isSuperAdmin() || isHospitalAdmin(resource.data.hospitalId);
+      allow create: if isSignedIn()
+        && role() == 'hospital_admin'
+        && request.resource.data.hospitalId == request.auth.token.hospitalId
+        && request.resource.data.status == 'pending';
+      allow update: if isSuperAdmin();
+      allow delete: if false;
+    }
+
+    // Sessions: readable by signed-in portal users & public discovery; managed by hospital_admin or owning doctor
+    match /sessions/{sessionId} {
+      allow read: if true;
+      allow create, update: if isHospitalAdmin(request.resource.data.hospitalId)
+        || isDoctor(request.resource.data.doctorId)
+        || isSuperAdmin();
+      allow delete: if false;
+    }
+
+    // Appointments: scoped to hospital_admin, assigned doctor, owning patient, or super_admin
+    // Queue transitions (Done, Skip, Cancel, Booking) should go through Cloud Functions for atomicity.
+    match /appointments/{appointmentId} {
+      allow read: if isSuperAdmin()
+        || isHospitalAdmin(resource.data.hospitalId)
+        || isDoctor(resource.data.doctorId)
+        || (isSignedIn() && request.auth.uid == resource.data.patientId);
+      allow write: if false;
+    }
+
+    // Patients: DPDP Act 2023 - accessible only via consent-checked Cloud Functions or owning patient
+    match /patients/{patientId} {
+      allow read: if isSignedIn() && request.auth.uid == patientId;
+      allow write: if false;
+    }
+
+    // Medical records / prescriptions: written via consent-checked Cloud Functions; readable by patient or treating doctor with consent
+    match /records/{recordId} {
+      allow read: if isSignedIn() && (
+        request.auth.uid == resource.data.patientId
+        || (
+          role() == 'doctor'
+          && resource.data.doctorId == request.auth.token.doctorId
+        )
+      );
+      allow write: if false;
+    }
+
+    // Audit logs: immutable; readable only by super_admin
+    match /auditLogs/{logId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+  }
+}
